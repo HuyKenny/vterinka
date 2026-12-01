@@ -206,5 +206,84 @@
     "nausnice"
    ]
   }
+ },
+ {
+  "slug": "vanocni-darek-pro-zenu-sperk-hodinky",
+  "h1": "Vánoční dárek pro ženu: šperk, nebo hodinky?",
+  "title": "Vánoční dárek pro ženu: šperk nebo hodinky",
+  "date": "2026-12-01",
+  "related": [
+   "/damske-hodinky/",
+   "/retizky/",
+   "/nausnice/",
+   "/privesky/"
+  ],
+  "rules": {
+   "cat": [
+    "damske-hodinky",
+    "retizky",
+    "nausnice",
+    "privesky"
+   ]
+  }
+ },
+ {
+  "slug": "vanocni-darek-pro-muze-hodinky-sperk",
+  "h1": "Vánoční dárek pro muže: hodinky a další šperky",
+  "title": "Vánoční dárek pro muže: hodinky a šperky",
+  "date": "2026-12-01",
+  "related": [
+   "/panske-hodinky/",
+   "/manzetove-knoflicky/",
+   "/panske-sperky/",
+   "/boxy-na-hodinky/"
+  ],
+  "rules": {
+   "cat": [
+    "panske-hodinky",
+    "manzetove-knoflicky",
+    "boxy-na-hodinky"
+   ]
+  }
+ },
+ {
+  "slug": "silvestr-a-novy-rok-sperky-a-hodinky",
+  "h1": "Silvestr a Nový rok: jaké šperky a hodinky si vzít",
+  "title": "Silvestr a Nový rok: šperky a hodinky",
+  "date": "2026-12-01",
+  "related": [
+   "/nausnice/",
+   "/damske-hodinky/",
+   "/panske-hodinky/",
+   "/naramky/"
+  ],
+  "rules": {
+   "cat": [
+    "nausnice",
+    "damske-hodinky",
+    "panske-hodinky",
+    "naramky"
+   ]
+  }
+ },
+ {
+  "slug": "vanocni-darek-pro-maminku-a-babicku",
+  "h1": "Vánoční dárek pro maminku a babičku: šperk i hodinky",
+  "title": "Vánoční dárek pro maminku a babičku",
+  "date": "2026-12-01",
+  "related": [
+   "/damske-hodinky/",
+   "/retizky/",
+   "/nausnice/",
+   "/sperkovnice/"
+  ],
+  "rules": {
+   "cat": [
+    "damske-hodinky",
+    "retizky",
+    "nausnice",
+    "sperkovnice"
+   ]
+  }
  }
 ]

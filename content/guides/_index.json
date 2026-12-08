@@ -285,5 +285,24 @@
     "sperkovnice"
    ]
   }
+ },
+ {
+  "slug": "sperk-nebo-zazitek",
+  "h1": "Šperk, nebo zážitek? Jak vybrat vánoční dárek pro ni podle rozpočtu",
+  "title": "Šperk, nebo zážitek? Vánoční dárek pro ni",
+  "date": "2026-12-08",
+  "related": [
+   "/nausnice/",
+   "/naramky/",
+   "/nahrdelniky/",
+   "/stribrne-sperky/"
+  ],
+  "rules": {
+   "cat": [
+    "nausnice",
+    "naramky",
+    "nahrdelniky"
+   ]
+  }
  }
 ]

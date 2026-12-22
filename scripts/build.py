@@ -5,7 +5,7 @@
     VT_MAX_PRODUCTS=20000 python3 scripts/build.py  # cap product pages (staging on workers.dev has no shards)
 
 Output is plain files: Workers static assets serve them for free. When the site has more files than one Worker version
-may hold (100 000), scripts/deploy.py moves /produkt/<x>… into shard Workers (routes per first letter).
+may hold (20 000 on Workers Free), scripts/deploy.py moves /produkt/<prefix>… (and /data/) into the existing shard Workers.
 State (stable slugs, price history, gone products, content hashes) lives in data/state/state.json.gz.
 """
 import base64
@@ -98,6 +98,14 @@ class Out:
 CAT_CAP = int(os.environ.get("VT_CAT_CAP", "4000"))   # jewellery: enough to choose from; watches (the core of the site) are not capped (WATCH_CAP)
 WATCH_CAP = int(os.environ.get("VT_WATCH_CAP", "0"))
 MIN_CAT = 5                                              # a category is public (nav, tiles, sitemap) from this many products (Kenny 16. 11.: 5 is enough, feeds fill it later)
+# Workers Free (22. 12. 2026, Kenny: stay free, fewer products and categories are fine): 20 000 files per Worker version and
+# no new Workers, so the whole site must fit the 2 Workers that exist (deploy.py: main + 1 shard). Budgets in files:
+FILE_LIMIT = int(os.environ.get("VT_FILE_LIMIT", "18500"))          # per Worker (deploy.py uses the same number)
+MAIN_BUDGET = int(os.environ.get("VT_MAIN_BUDGET", "13500"))        # main Worker pages except /produkt/ and /data/ (/data/, ~3 000 files, stays in main)
+PRODUCT_BUDGET = int(os.environ.get("VT_PRODUCT_BUDGET", "16000"))  # product pages: the shard holds them and the stubs
+STUB_CAP = int(os.environ.get("VT_STUB_CAP", "1500"))               # dead product URLs that still get a file (GSC / 404 hits)
+WATCH_WEIGHT = 2                                                     # watches are the core of the site: twice the jewellery cap
+KEEP_FILE = APP / "data/keep-urls.txt"   # product slugs with Google impressions or 404 hits, most valuable first (scripts/keep_urls.py)
 
 
 def quality(p):
@@ -107,36 +115,74 @@ def quality(p):
             + (5 if R.Site.discount(p) >= 10 else 0) + 2 * min(len(p.get("variants") or []), 5) + (5 if len(p.get("desc") or "") >= 120 else 0))
 
 
-def cap_categories(products, cap):
-    """At most `cap` products per category. Products in 2+ shops always stay; the rest is taken round-robin over the
-    shops (each shop's best first), so one big shop cannot fill a category on its own. Deterministic (ties by id), so
-    the same feed gives the same selection every night and pages do not flicker."""
-    if not cap:
-        return products, {}
+def cat_order(ps, keep_ids):
+    """One category's products, most worth a page first: products with Google impressions / 404 hits (keep_ids), then
+    products in 2+ shops, then the rest round-robin over the shops (each shop's best first), so one big shop cannot fill
+    a category on its own. Deterministic (ties by id), so the same feed gives the same selection every night."""
+    ps = sorted(ps, key=lambda p: (-quality(p), p["id"]))
+    first = [p for p in ps if p["id"] in keep_ids]
+    multi = [p for p in ps if len(p["offers"]) > 1 and p["id"] not in keep_ids]
+    queues = defaultdict(list)
+    for p in ps:
+        if len(p["offers"]) == 1 and p["id"] not in keep_ids:
+            queues[p["offers"][0]["shop"]].append(p)
+    order = sorted(queues, key=lambda sid: (-quality(queues[sid][0]), sid))
+    picked = first + multi
+    while any(queues.values()):
+        for sid in order:
+            if queues[sid]:
+                picked.append(queues[sid].pop(0))
+    return picked
+
+
+def cap_categories(products, cap, budget=0, keep_ids=frozenset()):
+    """At most `cap` products per jewellery (sub)category (watches: WATCH_CAP, 0 = none), and at most `budget` products
+    in all (Workers Free file limit): the caps are lowered evenly ("water filling", watches keep WATCH_WEIGHT times the
+    jewellery cap) until the total fits, so small categories stay whole and every category keeps its best products.
+    Products with Google impressions are never capped out unless they alone exceed the budget."""
     by_cat = defaultdict(list)
     for p in products:
         by_cat[p.get("sub") or p["cat"]].append(p)     # a subcategory has its own cap: big categories show more of the feed
+    ordered = {k: cat_order(ps, keep_ids) for k, ps in by_cat.items()}
+    forced = {k: sum(1 for p in ps if p["id"] in keep_ids) for k, ps in ordered.items()}
+    base = lambda k: (WATCH_CAP or 10 ** 9) if k in X.WATCH_CATS else (cap or 10 ** 9)
+    lim = lambda k, c: min(base(k), c * (WATCH_WEIGHT if k in X.WATCH_CATS else 1))
+    total = lambda c: sum(max(min(len(ps), lim(k, c)), forced[k]) for k, ps in ordered.items())
+    c = 10 ** 9
+    if budget and total(c) > budget:
+        lo, hi = 1, max(len(ps) for ps in ordered.values())
+        while lo < hi:                                 # the largest cap whose total fits the budget
+            mid = (lo + hi + 1) // 2
+            lo, hi = (mid, hi) if total(mid) <= budget else (lo, mid - 1)
+        log(f"product budget {budget}: jewellery cap {lo}, watches {lo * WATCH_WEIGHT}")
+        c = lo
     keep, capped = [], {}
-    for k, ps in by_cat.items():
-        cap = WATCH_CAP if k in X.WATCH_CATS else CAT_CAP
-        if not cap or len(ps) <= cap:
-            keep += ps
-            continue
-        ps = sorted(ps, key=lambda p: (-quality(p), p["id"]))
-        multi = [p for p in ps if len(p["offers"]) > 1][:cap]
-        queues = defaultdict(list)
-        for p in ps:
-            if len(p["offers"]) == 1:
-                queues[p["offers"][0]["shop"]].append(p)
-        order = sorted(queues, key=lambda sid: (-quality(queues[sid][0]), sid))
-        picked, i = list(multi), 0
-        while len(picked) < cap and any(queues.values()):
-            for sid in order:
-                if queues[sid] and len(picked) < cap:
-                    picked.append(queues[sid].pop(0))
-        keep += picked
-        capped[k] = len(ps) - len(picked)
+    for k, ps in ordered.items():
+        n = max(min(len(ps), lim(k, c)), forced[k])
+        keep += ps[:n]
+        if len(ps) > n:
+            capped[k] = len(ps) - n
     return keep, capped
+
+
+def load_keep():
+    """Product slugs worth keeping (Google impressions, 404 hits), most valuable first."""
+    if not KEEP_FILE.exists():
+        return []
+    return [l.split("\t")[0].strip() for l in KEEP_FILE.read_text().splitlines() if l.strip() and not l.startswith("#")]
+
+
+def plan_listings(fixed, cats, others, budget):
+    """Pagination that fits the main Worker. cats / others: item counts of category-like listings (rooms, categories,
+    subcategories) and of the rest (landings, brands, shops, sale). Categories get the deeper pagination, the others a
+    third of it; page 2+ are noindex anyway and every listing loads all its products (up to JSON_ITEMS) for filters and
+    "Načíst další". Returns (pages for categories, pages for others) or None when even one page each does not fit."""
+    pages = lambda n, m: max(1, min(-(-n // R.PER_PAGE), m))
+    for m in range(MAX_PAGES, 0, -1):
+        mo = max(1, m // 3)
+        if fixed + sum(pages(n, m) for n in cats) + sum(pages(n, mo) for n in others) <= budget:
+            return m, mo
+    return None
 
 
 def pop_key(p):
@@ -183,8 +229,8 @@ def write_json(out, S, key, items):
     return f"/data/l/{key}.json"
 
 
-def paged(out, S, path, items, render, group="listings", index=True, per=None):
-    pages = max(1, min(-(-len(items) // (per or R.PER_PAGE)), MAX_PAGES))
+def paged(out, S, path, items, render, group="listings", index=True, per=None, cap=None):
+    pages = max(1, min(-(-len(items) // (per or R.PER_PAGE)), cap or MAX_PAGES))
     for k in range(1, pages + 1):
         S.pg = (path, k, pages)
         S.pg_noindex = k == 1 and not index          # thin listing: noindex AND out of the sitemap (they must agree)
@@ -239,8 +285,18 @@ def main():
     for p in products:
         p["sub"] = SC.sub_of(p)
     log(f"subcategories: {sum(1 for p in products if p['sub'])} products refined into {len({p['sub'] for p in products if p['sub']})} subcategories (before the cap)")
-    products, capped = cap_categories(products, CAT_CAP)
-    log(f"category cap {CAT_CAP}: {sum(capped.values())} products left out in {len(capped)} categories")
+    keep_slugs = load_keep()
+    slug_ids = {sl: pid for pid, sl in state.get("slugs", {}).items()}
+    keep_ids = {slug_ids[sl] for sl in keep_slugs if sl in slug_ids}
+    # where a URL that is not built tonight should send its visitor: the category it was in (stubs for keep_slugs)
+    known_cat = {sl: v[0] for sl, v in state.get("moved", {}).items()}
+    known_cat.update({g["slug"]: g["cat"] for g in state.get("gone", {}).values()})
+    known_cat.update({g["slug"]: g["cat"] for g in state.get("snap", {}).values()})
+    known_cat.update({state["slugs"][p["id"]]: p.get("sub") or p["cat"] for p in products if p["id"] in state.get("slugs", {})})
+    offered = {p["id"] for p in products}             # in the feeds tonight, built or not: not "gone"
+    products, capped = cap_categories(products, CAT_CAP, PRODUCT_BUDGET, keep_ids)
+    log(f"category cap: {sum(capped.values())} products left out in {len(capped)} categories; {len(products)} kept "
+        f"({sum(1 for p in products if p['id'] in keep_ids)} of {len(keep_ids)} with Google impressions / 404 hits)")
     new_slugs = C.assign_slugs(products, state)
     C.price_history(products, state)
     present = sorted({o["shop"] for p in products for o in p["offers"]})
@@ -259,7 +315,7 @@ def main():
     title_count = Counter(title_core(p, 68 - len(SUFFIX)) for p in products)    # shortened names collide too (SEO lint 19. 11.: 469)
     for p in products:
         p["dup"] = name_count[p["nkey"]] > 1 or title_count[title_core(p, 68 - len(SUFFIX))] > 1
-    gone = C.gone_products(products, state, state.get("snap", {}))
+    gone = C.gone_products(products, state, state.get("snap", {}), offered)
     products = [p for p in products if p["page"]]      # staging cap: listings must not link pages that are not built
     go_tpl, _go_stats = GL.local_go(products)
 
@@ -320,6 +376,35 @@ def main():
                 | {f"/obchody/{s['id']}/" for s in shops}
                 | {"/", "/kategorie/", "/znacky/", "/slevy/", "/obchody/", "/jak-srovnavame/", "/hledat/", "/poradna/", "/kontakt/", "/ochrana-osobnich-udaju/"})
     landings, ldropped = LD.plan(products, reserved)
+    # ---------------- main Worker budget: pagination depth (and, if needed, thin landings / brands) so it fits 20 000 files
+    n_sale = sum(1 for p in products if R.Site.discount(p) >= 10)
+    shop_n = Counter(sid for p in products for sid in {o["shop"] for o in p["offers"]})
+    guides_n = len(list((APP / "content/guides").glob("*.json")))
+    fixed = (out.files + guides_n + -(-guides_n // BLOG_PER_PAGE) + 3 * len(list((APP / "content/studies").glob("*.json"))) + 60
+             + len(by_brand) // 2000 + 1)            # static, assets, /go/, guides, studies, home/static pages, 404, sitemaps
+    cats_n = ([len(by_room[r]) for r in X.TOP if by_room.get(r)] + [len(by_cat[k]) for k in X.CATS if by_cat.get(k)]
+              + [len(by_cat[k]) for k in SC.SUBCATS if k in S.cat_ok])
+    drop_order = ([("l", L["path"], L["n"]) for L in sorted(landings, key=lambda L: L["n"]) if not L["index"]]
+                  + [("b", b, len(ps)) for b, ps in sorted(brand_pages.items(), key=lambda kv: len(kv[1])) if len(ps) < 12]
+                  + [("l", L["path"], L["n"]) for L in sorted(landings, key=lambda L: L["n"]) if L["index"]])
+    dropped_l, dropped_b = set(), set()
+    while True:
+        others_n = ([len(L["items"]) for L in landings if L["path"] not in dropped_l]
+                    + [len(ps) for b, ps in brand_pages.items() if b not in dropped_b] + [n_sale] * bool(n_sale) + list(shop_n.values()))
+        pg = plan_listings(fixed, cats_n, others_n, MAIN_BUDGET)
+        if (pg and pg[0] >= 3) or not drop_order:
+            break
+        for kind, key, _ in drop_order[:max(20, len(drop_order) // 20)]:
+            (dropped_l if kind == "l" else dropped_b).add(key)
+        drop_order = drop_order[max(20, len(drop_order) // 20):]
+    if not pg:
+        sys.exit("main Worker budget: even one page per listing does not fit - lower VT_PRODUCT_BUDGET")
+    landings = [L for L in landings if L["path"] not in dropped_l]
+    for b in dropped_b:
+        brand_pages.pop(b)
+    PG_CAT, PG_OTHER = pg
+    log(f"main budget {MAIN_BUDGET}: categories up to {PG_CAT} pages, other listings up to {PG_OTHER}; "
+        f"dropped {len(dropped_l)} landings and {len(dropped_b)} brand pages")
     S.landings = {L["path"]: L for L in landings}
     S.kids = LD.kids_map(landings)
     S.hub_ok = {path.strip("/") for path in S.landings if path.strip("/") in R.NAV_HUBS}       # watch-type pages that exist (menu items)
@@ -363,10 +448,6 @@ def main():
     for p in products:
         if p["page"]:
             out.page(f"/produkt/{p['slug']}/", product_page(S, p), "products", index=p["index"])
-    for pid, g in gone.items():
-        path = f"/produkt/{g['slug']}/"
-        if path not in out.seen:
-            out.page(path, gone_page(S, g), None, index=False)
     log(f"product pages done ({time.time() - t0:.0f}s)")
 
     # ---------------- rooms and categories
@@ -376,36 +457,36 @@ def main():
             continue
         subs = [(k, by_cat[k]) for k in X.CATS if X.CATS[k][1] == room and k in S.cat_ok]
         j = write_json(out, S, room, items)      # built even when thin: category breadcrumbs link it (noindex until it has public categories)
-        paged(out, S, f"/{room}/", items, lambda: room_page(S, room, items, subs, j), "listings", index=room in S.nav_ok)
+        paged(out, S, f"/{room}/", items, lambda: room_page(S, room, items, subs, j), "listings", index=room in S.nav_ok, cap=PG_CAT)
     for k in X.CATS:
         ps = sorted(by_cat.get(k, []), key=pop_key)
         if not ps:
             continue
         j = write_json(out, S, k, ps)
-        paged(out, S, f"/{k}/", ps, lambda: category_page(S, k, ps, j), "listings", index=k in S.cat_ok)
+        paged(out, S, f"/{k}/", ps, lambda: category_page(S, k, ps, j), "listings", index=k in S.cat_ok, cap=PG_CAT)
     for k in SC.SUBCATS:
         if k not in S.cat_ok:
             continue
         ps = sorted(by_cat[k], key=pop_key)
         j = write_json(out, S, k, ps)
-        paged(out, S, f"/{k}/", ps, lambda: category_page(S, k, ps, j), "listings", index=True)
+        paged(out, S, f"/{k}/", ps, lambda: category_page(S, k, ps, j), "listings", index=True, cap=PG_CAT)
 
     # ---------------- landings (facets, hubs, hand-written)
     for L in landings:
         ps = sorted(L["items"], key=pop_key)
         j = write_json(out, S, "x-" + L["slug"].replace("/", "-"), ps)
-        paged(out, S, L["path"], ps, lambda: landing_page(S, L, ps, j), "landings", index=L["index"])
+        paged(out, S, L["path"], ps, lambda: landing_page(S, L, ps, j), "landings", index=L["index"], cap=PG_OTHER)
 
     # ---------------- brands, sale
     for b, ps in brand_pages.items():
         ps = sorted(ps, key=pop_key)
         j = write_json(out, S, f"z-{b}", ps)
-        paged(out, S, f"/znacky/{b}/", ps, lambda: brand_page(S, b, ps, j), "listings", index=len(ps) >= 12)
+        paged(out, S, f"/znacky/{b}/", ps, lambda: brand_page(S, b, ps, j), "listings", index=len(ps) >= 12, cap=PG_OTHER)
     out.page("/znacky/", brands_index(S, brand_pages, brand_name), "pages")
     sale = sorted([p for p in products if R.Site.discount(p) >= 10], key=lambda p: -R.Site.discount(p))
     if sale:
         j = write_json(out, S, "slevy", sale)
-        paged(out, S, "/slevy/", sale, lambda: sale_page(S, sale, j), "pages")
+        paged(out, S, "/slevy/", sale, lambda: sale_page(S, sale, j), "pages", cap=PG_OTHER)
 
     # ---------------- guides
     for path, g in S.guides.items():
@@ -425,7 +506,7 @@ def main():
         if not ps:
             continue
         j = write_json(out, S, f"o-{s['id']}", ps)
-        paged(out, S, f"/obchody/{s['id']}/", ps, lambda: shop_page(S, s, ps, j), "listings", index=len(ps) >= 12)
+        paged(out, S, f"/obchody/{s['id']}/", ps, lambda: shop_page(S, s, ps, j), "listings", index=len(ps) >= 12, cap=PG_OTHER)
     out.page("/obchody/", shops_page(S, shops, present, products), "pages")
     out.page("/jak-srovnavame/", about_page(S, present), "pages")
     out.page("/kontakt/", contact_page(S), "pages")
@@ -437,8 +518,8 @@ def main():
                                    'Zkuste ho vyhledat nahoře, nebo začněte <a class="lnk" href="/">na úvodní stránce</a>.</p>'
                                    '<p><a class="btn" href="/kategorie/">Všechny kategorie</a></p><div id="nf-sugg" class="nf-sugg" hidden></div></div><img src="/img/ic/hodinky.webp" alt="" width="192" height="192"></div>', noindex=True))
     write_search(out, products, by_room, by_cat, brand_pages, brand_name, landings)
-    stubs = redirect_stubs(out, state.get("moved", {}))
-    log(f"redirect stubs: {stubs} dead product URLs -> their category (cap {C.REDIRECT_CAP})")
+    stubs = redirect_stubs(out, S, keep_slugs, known_cat, gone)
+    log(f"redirect stubs: {stubs} product URLs with Google impressions / 404 hits that are not built -> their category (cap {STUB_CAP})")
     out.write("_redirects", redirects_file(out.seen, S.superseded))
 
     # ---------------- sitemaps, robots, headers
@@ -504,7 +585,9 @@ def main():
               "landings": len(landings), "brands": len(brand_pages), "changed": len(out.changed), "shops": present,
               "per_shop": dict(Counter(o["shop"] for p in products for o in p["offers"])), "per_cat": dict(Counter(p["cat"] for p in products).most_common()),
               "with_width": sum(1 for p in products if p["wmin"]), "dropped": dict(dropped), "categorisation": dict(C.STATS),
-              "redirect_stubs": stubs, "public_categories": len(S.cat_ok), "departments": len(S.nav_ok), "capped": capped, "shop_pages": len(S.shop_pages)}
+              "redirect_stubs": stubs, "files_main": sum(1 for f in DIST.rglob("*") if f.is_file() and f.relative_to(DIST).parts[0] not in ("produkt", "data")),
+              "files_produkt": sum(1 for f in (DIST / "produkt").rglob("*") if f.is_file()), "files_data": sum(1 for f in (DIST / "data").rglob("*") if f.is_file()),
+              "pages_cat": PG_CAT, "pages_other": PG_OTHER, "public_categories": len(S.cat_ok), "departments": len(S.nav_ok), "capped": capped, "shop_pages": len(S.shop_pages)}
     json.dump(report, open(APP / "data/state/build-report.json", "w"), indent=1, ensure_ascii=False)
     log(json.dumps({k: v for k, v in report.items() if k not in ("per_cat",)}, ensure_ascii=False))
     log(f"built {out.files} files in {time.time() - t0:.0f}s")
@@ -528,24 +611,30 @@ def redirect_stub(to, name):
             f'<body><p>Tenhle kus už v nabídce není. Pokračujte na <a href="{E(to)}">{E(name)}</a>.</p></body></html>')
 
 
-def redirect_stubs(out, moved):
-    """Dead product URLs -> a tiny redirect page to the category (Kenny 22. 12. 2026: never a 404 for a product that was
-    on the site). Sources: data/gone-legacy.tsv (old product URLs from the 404 logs, scripts/legacy_gone.py) and
-    state["moved"] (catalogue products past GONE_DAYS, newest first). Not in sitemaps, not in listings, not in the
-    hash/lastmod state (written with out.write, not out.page); deploy.py shards them with the other /produkt/ pages.
-    The legacy URLs go first: they are real 404s with crawler traffic, catalogue products fill the rest of the cap."""
+def redirect_stubs(out, S, keep_slugs, known_cat, gone):
+    """Product URLs worth a file although tonight's build has no page for them (Workers Free, 22. 12. 2026: files are
+    the budget): only slugs from data/keep-urls.txt (Google impressions, 404 hits; most valuable first), at most STUB_CAP.
+    A product gone less than GONE_DAYS ago keeps its "momentálně nedostupné" page, any other one becomes a tiny redirect
+    page to its category (Kenny 22. 12.: a dead product goes to its category). Categories: last build, gone/moved state,
+    data/gone-legacy.tsv (old URLs from the 404 logs), else re-derived from the slug words. Every other dead product URL
+    answers the 404 page, whose script sends the visitor to the nearest category by the words of the slug (r404.json).
+    Not in sitemaps or listings; deploy.py shards them with the other /produkt/ pages."""
     legacy = APP / "data/gone-legacy.tsv"
-    rows = [tuple(l.split("\t")[:2]) for l in legacy.read_text().splitlines() if l.strip() and not l.startswith("#")] if legacy.exists() else []
-    rows += [(s, v[0]) for s, v in sorted(moved.items(), key=lambda kv: -kv[1][1])]
-    n, done = 0, set()
-    for slug, cat in rows:
+    cats = dict(tuple(l.split("\t")[:2]) for l in legacy.read_text().splitlines() if l.strip() and not l.startswith("#")) if legacy.exists() else {}
+    cats.update(known_cat)
+    gone_by_slug = {g["slug"]: g for g in gone.values()}
+    n = 0
+    for slug in keep_slugs:
         path = f"/produkt/{slug}/"
-        if n >= C.REDIRECT_CAP:
+        if n >= STUB_CAP:
             break
-        if path in out.seen or slug in done or not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,200}", slug):
+        if path in out.seen or not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,200}", slug):
             continue
-        done.add(slug)
-        out.write(path + "index.html", redirect_stub(*stub_target(cat, slug, out.seen)))
+        if slug in gone_by_slug:
+            out.page(path, gone_page(S, gone_by_slug[slug]), None, index=False)
+        else:
+            out.seen.add(path)
+            out.write(path + "index.html", redirect_stub(*stub_target(cats.get(slug, ""), slug, out.seen)))
         n += 1
     return n
 

@@ -576,13 +576,13 @@ def collect_study_data(products, state):
             agg.pop(k)
 
 
-def gone_products(products, state, last_seen_snapshot):
+def gone_products(products, state, last_seen_snapshot, offered=None):
     """Products that disappeared keep a "momentálně nedostupné" page for GONE_DAYS (search engines and links keep
     working; the page points to similar pieces). After that their URL becomes a redirect stub to the category for
     REDIRECT_DAYS: state["moved"] = {slug: [category, first stub day]}, at most REDIRECT_CAP (oldest drop first)."""
     gone = state.setdefault("gone", {})
     moved = state.setdefault("moved", {})
-    live = {p["id"] for p in products}
+    live = {p["id"] for p in products} | set(offered or ())   # still in a feed but left out by the file budget: not gone
     for pid, snap in last_seen_snapshot.items():
         if pid not in live and pid not in gone:
             gone[pid] = dict(snap, day=DAY)

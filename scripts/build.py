@@ -620,7 +620,8 @@ def redirect_stubs(out, S, keep_slugs, known_cat, gone):
     answers the 404 page, whose script sends the visitor to the nearest category by the words of the slug (r404.json).
     Not in sitemaps or listings; deploy.py shards them with the other /produkt/ pages."""
     legacy = APP / "data/gone-legacy.tsv"
-    cats = dict(tuple(l.split("\t")[:2]) for l in legacy.read_text().splitlines() if l.strip() and not l.startswith("#")) if legacy.exists() else {}
+    rows = [l.split("\t") for l in legacy.read_text().splitlines() if l.strip() and not l.startswith("#")] if legacy.exists() else []
+    cats = {r[0]: r[1] for r in rows if len(r) >= 2}
     cats.update(known_cat)
     gone_by_slug = {g["slug"]: g for g in gone.values()}
     n = 0

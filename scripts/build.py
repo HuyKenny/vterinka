@@ -437,6 +437,8 @@ def main():
                                    'Zkuste ho vyhledat nahoře, nebo začněte <a class="lnk" href="/">na úvodní stránce</a>.</p>'
                                    '<p><a class="btn" href="/kategorie/">Všechny kategorie</a></p><div id="nf-sugg" class="nf-sugg" hidden></div></div><img src="/img/ic/hodinky.webp" alt="" width="192" height="192"></div>', noindex=True))
     write_search(out, products, by_room, by_cat, brand_pages, brand_name, landings)
+    stubs = redirect_stubs(out, state.get("moved", {}))
+    log(f"redirect stubs: {stubs} dead product URLs -> their category (cap {C.REDIRECT_CAP})")
     out.write("_redirects", redirects_file(out.seen, S.superseded))
 
     # ---------------- sitemaps, robots, headers
@@ -502,10 +504,50 @@ def main():
               "landings": len(landings), "brands": len(brand_pages), "changed": len(out.changed), "shops": present,
               "per_shop": dict(Counter(o["shop"] for p in products for o in p["offers"])), "per_cat": dict(Counter(p["cat"] for p in products).most_common()),
               "with_width": sum(1 for p in products if p["wmin"]), "dropped": dict(dropped), "categorisation": dict(C.STATS),
-              "public_categories": len(S.cat_ok), "departments": len(S.nav_ok), "capped": capped, "shop_pages": len(S.shop_pages)}
+              "redirect_stubs": stubs, "public_categories": len(S.cat_ok), "departments": len(S.nav_ok), "capped": capped, "shop_pages": len(S.shop_pages)}
     json.dump(report, open(APP / "data/state/build-report.json", "w"), indent=1, ensure_ascii=False)
     log(json.dumps({k: v for k, v in report.items() if k not in ("per_cat",)}, ensure_ascii=False))
     log(f"built {out.files} files in {time.time() - t0:.0f}s")
+
+
+def stub_target(cat, slug, seen):
+    """The nearest built listing for a dead product: its (sub)category, else the parent category / room; a category that
+    is gone from the taxonomy is re-derived from the slug words. Never the home page: the last resort is /kategorie/."""
+    k = cat if cat in X.TREE else X.classify({"t": slug.replace("-", " ")})
+    while k and k in X.TREE:
+        if f"/{k}/" in seen:
+            return f"/{k}/", cat_name(k)
+        k = SC.SUB_PARENT.get(k) or X.TREE[k][1]
+    return "/kategorie/", "Všechny kategorie"
+
+
+def redirect_stub(to, name):
+    """Instant meta refresh = a permanent redirect for Google; canonical to the target, noindex, no script (CSP hashes)."""
+    return ('<!doctype html><html lang="cs"><head><meta charset="utf-8"><title>Přesunuto' + SUFFIX + '</title><meta name="robots" content="noindex">'
+            f'<link rel="canonical" href="{E(BASE + to)}"><meta http-equiv="refresh" content="0;url={E(to)}"></head>'
+            f'<body><p>Tenhle kus už v nabídce není. Pokračujte na <a href="{E(to)}">{E(name)}</a>.</p></body></html>')
+
+
+def redirect_stubs(out, moved):
+    """Dead product URLs -> a tiny redirect page to the category (Kenny 22. 12. 2026: never a 404 for a product that was
+    on the site). Sources: data/gone-legacy.tsv (old product URLs from the 404 logs, scripts/legacy_gone.py) and
+    state["moved"] (catalogue products past GONE_DAYS, newest first). Not in sitemaps, not in listings, not in the
+    hash/lastmod state (written with out.write, not out.page); deploy.py shards them with the other /produkt/ pages.
+    The legacy URLs go first: they are real 404s with crawler traffic, catalogue products fill the rest of the cap."""
+    legacy = APP / "data/gone-legacy.tsv"
+    rows = [tuple(l.split("\t")[:2]) for l in legacy.read_text().splitlines() if l.strip() and not l.startswith("#")] if legacy.exists() else []
+    rows += [(s, v[0]) for s, v in sorted(moved.items(), key=lambda kv: -kv[1][1])]
+    n, done = 0, set()
+    for slug, cat in rows:
+        path = f"/produkt/{slug}/"
+        if n >= C.REDIRECT_CAP:
+            break
+        if path in out.seen or slug in done or not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,200}", slug):
+            continue
+        done.add(slug)
+        out.write(path + "index.html", redirect_stub(*stub_target(cat, slug, out.seen)))
+        n += 1
+    return n
 
 
 def unlink_missing(seen):
@@ -1122,6 +1164,8 @@ def redirects_file(seen, superseded=None):
         if src in src_seen or src in seen:
             continue
         src_seen.add(src)
+        if src.startswith("/produkt/") and to not in seen:        # a dead product's category left: nearest listing, never home
+            to = stub_target(to.strip("/"), src.split("/")[2], seen)[0]
         while to != "/" and to not in seen and not to.endswith((".xml", ".txt")):      # sitemap_index.xml etc. are files, not pages
             to = to.rstrip("/").rsplit("/", 1)[0] + "/"
         rules.append(f"{src} {to} {code}")

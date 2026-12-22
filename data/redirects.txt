@@ -1,2 +1,24 @@
 # old URL -> new URL, status (build.py redirects_file)
 /poradna/velikost-prstenu-jak-zmerit/ /poradna/jak-zjistit-velikost-prstenu/ 301
+# --- product URLs from the 404 logs (scripts/legacy_gone.py) ---
+/produkt/hot-diamonds-puvabny-pozlaceny-prsten-s-diamantem-jac-jossa-hope-dr226-55-mm/ /prsteny/ 301
+/produkt/brilio-silver-puvabny-stribrny-prsten-se-zirkony-ri085y-50-mm/ /prsteny/ 301
+/produkt/brilio-nezne-nausnice-srdicka-z-bileho-zlata-se-zirkony-silver007_au_w/2000/ /nausnice/ 301
+/produkt/lotus-style-ocelovy-nahrdelnik-s-krystaly-ls1778-1-2/ /nahrdelniky/ 301
+/produkt/morellato-bronzovy-nahrdelnik-gemma-perla-satc02-retizek-privesek/ /nahrdelniky/ 301
+/produkt/troli-stylovy-trojity-prsten-z-ruzove-pozlacene-oceli/ /prsteny/ 301
+/produkt/rosato-stribrne-kruhove-nausnice-se-zirkony-storie-rzo003/ /nausnice/ 301
+/produkt/morellato-stribrny-nahrdelnik-se-srdickem-cuori-saiv01/ /nahrdelniky/ 301
+/produkt/preciosa-asymetricke-hvezdickove-nausnice-orion-5274-00p/ /nausnice/ 301
+/produkt/beneto-okouzlujici-stribrny-prsten-se-zirkony-agg446l-58-mm/ /prsteny/ 301
+/produkt/modesi-prsten-ja16615cz-58-mm/1200/ /prsteny/ 301
+/produkt/pandora-bronzovy-srdickovy-prsten-180177-50-mm/ /prsteny/ 301
+/produkt/boccia-titanium-titanovy-prsten-0123-07-51-mm/ /prsteny/ 301
+/produkt/pandora-stribrny-trpytivy-prsten-190986cz-52-mm/ /prsteny/ 301
+/produkt/cutie-diamonds-minimalisticky-prsten-z-bileho-zlata-s-brilianty-dz6714-3053-00-x-2-53-mm/ /prsteny/ 301
+/produkt/brilio-silver-dvojity-stribrny-naramek-na-nohu-se-zirkony-ank105w/ /nakotniky/ 301
+/produkt/beneto-slusive-kytickove-nausnice-se-zirkony-aguc3334-p/1999/ /nausnice/ 301
+/produkt/amen-slusivy-pozlaceny-dvojity-nahrdelnik-tree-of-life-cl2alcug1/1200/ /nahrdelniky/ 301
+/produkt/levien-elegantni-nahrdelnik-rivoli-aquamarine/1137/ /nahrdelniky/ 301
+/produkt/pandora-stribrny-prsten-pro-zeny-narozene-v-prosinci-198867c07-50-mm/322/ /prsteny/ 301
+/produkt/brilio-silver-stribrne-nausnice-s-cirymi-a-modrymi-zirkony-ea121w/2000/ /nausnice/ 301

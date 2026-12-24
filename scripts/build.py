@@ -433,7 +433,7 @@ def main():
         if (L["group"] == "gap-hodinky" or L["group"].startswith("hub-")) and L["n"] <= 3000:
             for q in L["items"]:
                 S.rev_land[q["id"]].append((L["n"], L["path"], L["h1"]))
-    guides = LD.load_guides()
+    guides = sorted(LD.load_guides(), key=lambda g: g["date"], reverse=True)      # newest first on /poradna/ and the home page
     S.guides = {f"/poradna/{g['slug']}/": g for g in guides}
     S.has_guides = bool(guides)
     S.guide_links = defaultdict(list)

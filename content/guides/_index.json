@@ -304,5 +304,40 @@
     "nahrdelniky"
    ]
   }
+ },
+ {
+  "slug": "na-ktere-ruce-se-nosi-prsten",
+  "h1": "Na které ruce a prstu se nosí zásnubní a snubní prsten",
+  "title": "Na které ruce se nosí snubní a zásnubní prsten",
+  "date": "2026-12-24",
+  "related": [
+   "/zasnubni-prsteny/",
+   "/snubni-prsteny/",
+   "/prsteny/",
+   "/poradna/jak-zjistit-velikost-prstenu/"
+  ],
+  "rules": {
+   "cat": [
+    "zasnubni-prsteny",
+    "snubni-prsteny"
+   ]
+  }
+ },
+ {
+  "slug": "jak-vybrat-reminek-na-hodinky",
+  "h1": "Řemínek na hodinky: jak změřit šířku, vybrat materiál a vyměnit ho",
+  "title": "Řemínek na hodinky: velikost, materiál a výměna",
+  "date": "2026-12-24",
+  "related": [
+   "/reminky/",
+   "/panske-hodinky/",
+   "/damske-hodinky/",
+   "/poradna/velikost-hodinek-podle-zapesti/"
+  ],
+  "rules": {
+   "cat": [
+    "reminky"
+   ]
+  }
  }
 ]
